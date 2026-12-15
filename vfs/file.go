@@ -251,8 +251,14 @@ func (f *File) rename(ctx context.Context, destDir *Dir, newName string) error {
 		d := f.d
 		f.mu.RUnlock()
 		var newObject fs.Object
-		// if o is nil then are writing the file so no need to rename the object
-		if o != nil {
+		if o == nil {
+			// The file is being written or waits for its upload, so it has
+			// no remote object to move. It still replaces the file at the
+			// new name: take over that file's remote object, so the upload
+			// updates it and removing this file removes it, rather than
+			// leaving it on the remote with no file pointing at it.
+			newObject = destDir.replacedObject(newName, f)
+		} else {
 			if o.Remote() == newPath {
 				return nil // no need to rename
 			}

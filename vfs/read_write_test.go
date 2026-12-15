@@ -748,6 +748,66 @@ func TestRWCacheRename(t *testing.T) {
 	assert.True(t, vfs.cache.Exists("i_was_renamed"))
 }
 
+// Test renaming a file that waits for its upload over a file on the
+// remote, the way serve s3 commits a PUT over an existing key. The
+// renamed file replaces the remote object: its upload updates it, and
+// removing it before the upload removes it.
+func TestRWCacheRenameOverRemoteFile(t *testing.T) {
+	for _, upload := range []bool{true, false} {
+		name := "removed before its upload"
+		if upload {
+			name = "uploaded"
+		}
+		t.Run(name, func(t *testing.T) {
+			opt := vfscommon.Opt
+			opt.CacheMode = vfscommon.CacheModeWrites
+			opt.WriteBack = writeBackDelay
+			if !upload {
+				opt.WriteBack = fs.Duration(time.Hour)
+			}
+			r, vfs := newTestVFSOpt(t, &opt)
+			if !operations.CanServerSideMove(r.Fremote) {
+				t.Skip("skip as can't rename files")
+			}
+			ctx := context.Background()
+
+			old := r.WriteObject(ctx, "key", "old", t1)
+			r.CheckRemoteItems(t, old)
+			_, err := vfs.Stat("key")
+			require.NoError(t, err)
+
+			h, err := vfs.OpenFile("tmp", os.O_WRONLY|os.O_CREATE, 0777)
+			require.NoError(t, err)
+			_, err = h.WriteString("new contents")
+			require.NoError(t, err)
+			require.NoError(t, h.Close())
+			require.NoError(t, vfs.Rename("tmp", "key"))
+
+			b, err := vfs.ReadFile("key")
+			require.NoError(t, err)
+			assert.Equal(t, "new contents", string(b))
+
+			if !upload {
+				require.NoError(t, vfs.Remove("key"))
+				r.CheckRemoteItems(t)
+				return
+			}
+
+			vfs.WaitForWriters(waitForWritersDelay)
+			var remotes []string
+			require.NoError(t, operations.ListFn(ctx, r.Fremote, func(o fs.Object) {
+				remotes = append(remotes, o.Remote())
+			}))
+			assert.Equal(t, []string{"key"}, remotes)
+			o, err := r.Fremote.NewObject(ctx, "key")
+			require.NoError(t, err)
+			b, err = operations.ReadFile(ctx, o)
+			require.NoError(t, err)
+			assert.Equal(t, "new contents", string(b))
+		})
+	}
+}
+
 // Test the cache reading a file that is updated externally
 //
 // See: https://github.com/rclone/rclone/issues/6053
