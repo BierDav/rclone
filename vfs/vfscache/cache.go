@@ -498,6 +498,22 @@ func (c *Cache) Remove(name string) (wasWriting bool) {
 	return item.remove("file deleted")
 }
 
+// WaitUpload waits for the upload of name, if one is in progress, to
+// finish.
+func (c *Cache) WaitUpload(name string) {
+	name = clean(name)
+	c.mu.Lock()
+	item := c.item[name]
+	c.mu.Unlock()
+	if item == nil {
+		return
+	}
+	item.mu.Lock()
+	id := item.writeBackID
+	item.mu.Unlock()
+	c.writeback.WaitUpload(id)
+}
+
 // SetModTime should be called to set the modification time of the cache file
 func (c *Cache) SetModTime(name string, modTime time.Time) {
 	item, _ := c.get(name)
