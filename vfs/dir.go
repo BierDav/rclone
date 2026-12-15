@@ -872,7 +872,9 @@ func (d *Dir) replacedObject(leaf string, f *File) fs.Object {
 		return nil
 	}
 	dst, ok := node.(*File)
-	if !ok || dst == f {
+	// stat also matches a name differing in case or normalization only,
+	// which may be another object on the remote
+	if !ok || dst == f || dst.Name() != leaf {
 		return nil
 	}
 	o, _ := dst.DirEntry().(fs.Object)
