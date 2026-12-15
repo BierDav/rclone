@@ -20,6 +20,13 @@ runs.
   window. Tests: `TestRWCacheRenameOverRemoteFile` (vfs),
   `TestDeleteOverwriteDuringWriteback` (cmd/serve/s3).
 
+- **vfs-wait-upload-of-deleted-file**: deleting a file whose upload is in
+  progress waits for the upload instead of cancelling it, then removes the
+  object it created. Google Drive completes an upload whose body it has,
+  even when rclone gave up on the response, so a cancelled upload could
+  leave the deleted file on Drive. Tests: `TestRWCacheRemoveDuringUpload`
+  (vfs), `TestWriteBackRemoveDeletedWaitsForUpload` (vfs/vfscache/writeback).
+
 ## Updating to a new release
 
 Merge or rebase `patched` onto the new release tag, check that each patch
