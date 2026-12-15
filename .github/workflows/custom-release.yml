@@ -1,0 +1,111 @@
+# Builds the image this fork exists for: rclone built from `patched` on the
+# upstream image of the same release, for amd64 and arm64, published as
+# ghcr.io/bierdav/rclone:<release>-custom.<run>. Pull requests into `patched`
+# run the same tests and build, and publish nothing. See docs/custom-fork.md.
+name: Custom release
+
+on:
+  push:
+    branches: [patched]
+  pull_request:
+    branches: [patched]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: custom-release-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/bierdav/rclone
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Test the fork's patches
+        run: go test ./vfs/... ./cmd/serve/s3/... -count=1
+
+  build:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find the upstream release
+        id: release
+        run: |
+          set -euo pipefail
+          tag=$(sed -n 's/^var VersionTag = "\(v[0-9.]*\)"$/\1/p' fs/versiontag.go)
+          [[ -n "$tag" ]] || { echo "::error::No release in fs/versiontag.go."; exit 1; }
+          {
+            echo "tag=$tag"
+            echo "version=${tag#v}"
+            echo "image-tag=${tag#v}-custom.$GITHUB_RUN_NUMBER"
+          } >> "$GITHUB_OUTPUT"
+          echo "Upstream release $tag"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build rclone
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          VERSION: ${{ steps.release.outputs.tag }}-custom.${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            GOARCH=$arch go build -trimpath -ldflags "-s -X github.com/rclone/rclone/fs.Version=$VERSION" -o "$RUNNER_TEMP/image/rclone-$arch" .
+          done
+      # The image adds no RUN step, so both platforms build without emulation.
+      - name: Build the image on the upstream image
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/image"
+          # shellcheck disable=SC2016 # ${TARGETARCH} is Dockerfile syntax
+          printf '%s\n' "FROM rclone/rclone:$VERSION" 'ARG TARGETARCH' 'COPY rclone-${TARGETARCH} /usr/local/bin/rclone' > Dockerfile
+          docker buildx create --use --name multiarch >/dev/null
+          labels=(--label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+            --label "org.opencontainers.image.revision=$GITHUB_SHA"
+            --label "org.opencontainers.image.version=$VERSION")
+          printf '%s\n' "${labels[@]}" > labels.txt
+          docker buildx build --platform linux/amd64 --load "${labels[@]}" -t "$IMAGE:build" .
+          docker run --rm "$IMAGE:build" version | tee version.txt
+          grep -q -- "^rclone $TAG-custom\." version.txt
+          # The arm64 binary is checked by its ELF header, without emulation.
+          file rclone-arm64 | tee -a version.txt | grep -q 'ARM aarch64'
+          docker buildx build --platform linux/amd64,linux/arm64 "${labels[@]}" -t "$IMAGE:build" .
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          TOKEN: ${{ github.token }}
+      - name: Publish
+        if: github.event_name != 'pull_request'
+        env:
+          TAG: ${{ steps.release.outputs.image-tag }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/image"
+          mapfile -t labels < labels.txt
+          docker buildx build --platform linux/amd64,linux/arm64 "${labels[@]}" \
+            -t "$IMAGE:$TAG" --metadata-file meta.json --push .
+          digest=$(python3 -c 'import json; print(json.load(open("meta.json"))["containerimage.digest"])')
+          echo "Published \`$IMAGE:$TAG\` (\`$digest\`)" | tee -a "$GITHUB_STEP_SUMMARY"
