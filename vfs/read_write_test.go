@@ -857,9 +857,11 @@ func TestRWCacheUpdate(t *testing.T) {
 // committingFs is a remote whose uploads take a while and complete even
 // when the client gives up on them: Put takes the data, signals started,
 // waits for release, then stores the object whatever happened to ctx,
-// and reports the cancellation if there was one.
+// and reports the cancellation if there was one. With only set, other
+// uploads go straight through.
 type committingFs struct {
 	fs.Fs
+	only    string
 	started chan struct{}
 	release chan struct{}
 }
@@ -873,6 +875,9 @@ func (f *committingFs) Features() *fs.Features {
 }
 
 func (f *committingFs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) (fs.Object, error) {
+	if f.only != "" && src.Remote() != f.only {
+		return f.Fs.Put(ctx, in, src, options...)
+	}
 	data, err := io.ReadAll(in)
 	if err != nil {
 		return nil, err
@@ -914,4 +919,40 @@ func TestRWCacheRemoveDuringUpload(t *testing.T) {
 	r.CheckRemoteItems(t)
 	_, err = vfs.Stat("file")
 	assert.True(t, errors.Is(err, os.ErrNotExist), "stat after remove: %v", err)
+}
+
+// Test renaming a file over one whose upload is in progress, while the
+// renamed file's own upload starts and finishes: the rename moves the
+// object that upload created, and no copy stays under the old name.
+func TestRWCacheRenameOverUploadingFile(t *testing.T) {
+	r := fstest.NewRun(t)
+	if !operations.CanServerSideMove(r.Fremote) {
+		t.Skip("skip as can't rename files")
+	}
+	f := &committingFs{Fs: r.Fremote, only: "key", started: make(chan struct{}, 1), release: make(chan struct{})}
+	opt := vfscommon.Opt
+	opt.CacheMode = vfscommon.CacheModeWrites
+	opt.WriteBack = writeBackDelay
+	vfs := New(context.Background(), f, &opt)
+	t.Cleanup(func() { cleanupVFS(t, vfs) })
+
+	require.NoError(t, vfs.WriteFile("key", []byte("old"), 0777))
+	<-f.started
+	require.NoError(t, vfs.WriteFile("tmp", []byte("new contents"), 0777))
+
+	renamed := make(chan error)
+	go func() { renamed <- vfs.Rename("tmp", "key") }()
+	time.Sleep(10 * time.Duration(writeBackDelay))
+	close(f.release)
+	require.NoError(t, <-renamed)
+
+	vfs.WaitForWriters(waitForWritersDelay)
+	var remotes []string
+	require.NoError(t, operations.ListFn(context.Background(), r.Fremote, func(o fs.Object) {
+		remotes = append(remotes, o.Remote())
+	}))
+	assert.Equal(t, []string{"key"}, remotes)
+	b, err := vfs.ReadFile("key")
+	require.NoError(t, err)
+	assert.Equal(t, "new contents", string(b))
 }

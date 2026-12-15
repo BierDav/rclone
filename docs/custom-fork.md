@@ -17,7 +17,10 @@ runs.
   so the upload updates it and removing the file removes it. Without it,
   `serve s3` with `--vfs-cache-mode writes` left the old version of a key on
   the remote when the key was overwritten and deleted within the write-back
-  window. Tests: `TestRWCacheRenameOverRemoteFile` (vfs),
+  window. An upload of the replaced file in progress is waited for (a queued
+  one is dropped), and if the renamed file's own upload ran meanwhile its
+  object is moved instead. Tests: `TestRWCacheRenameOverRemoteFile`,
+  `TestRWCacheRenameOverUploadingFile` (vfs),
   `TestDeleteOverwriteDuringWriteback` (cmd/serve/s3).
 
 - **vfs-wait-upload-of-deleted-file**: deleting a file whose upload is in
@@ -26,6 +29,8 @@ runs.
   even when rclone gave up on the response, so a cancelled upload could
   leave the deleted file on Drive. Tests: `TestRWCacheRemoveDuringUpload`
   (vfs), `TestWriteBackRemoveDeletedWaitsForUpload` (vfs/vfscache/writeback).
+
+Both are proposed upstream in rclone/rclone#10636.
 
 ## Updating to a new release
 
