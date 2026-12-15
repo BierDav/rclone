@@ -258,9 +258,10 @@ func (f *File) rename(ctx context.Context, destDir *Dir, newName string) error {
 			// updates it and removing this file removes it, rather than
 			// leaving it on the remote with no file pointing at it. An
 			// upload of that file in progress is waited for, so the object
-			// it creates is taken over too.
-			if d.vfs.cache != nil {
-				d.vfs.cache.WaitUpload(newPath)
+			// it creates is taken over too, and one still queued is dropped
+			// so it cannot start before the cache rename would cancel it.
+			if d.vfs.cache != nil && newPath != oldPath {
+				d.vfs.cache.DropUpload(newPath)
 			}
 			newObject = destDir.replacedObject(newName, f)
 		} else {

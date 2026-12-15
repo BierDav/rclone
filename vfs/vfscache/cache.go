@@ -498,9 +498,10 @@ func (c *Cache) Remove(name string) (wasWriting bool) {
 	return item.remove("file deleted")
 }
 
-// WaitUpload waits for the upload of name, if one is in progress, to
-// finish.
-func (c *Cache) WaitUpload(name string) {
+// DropUpload drops the upload of name, whose file is about to be
+// replaced: a queued upload is removed, and one in progress is waited
+// for, so the object it creates is known when it returns.
+func (c *Cache) DropUpload(name string) {
 	name = clean(name)
 	c.mu.Lock()
 	item := c.item[name]
@@ -511,7 +512,7 @@ func (c *Cache) WaitUpload(name string) {
 	item.mu.Lock()
 	id := item.writeBackID
 	item.mu.Unlock()
-	c.writeback.WaitUpload(id)
+	c.writeback.RemoveDeleted(id)
 }
 
 // SetModTime should be called to set the modification time of the cache file

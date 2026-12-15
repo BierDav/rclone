@@ -423,16 +423,6 @@ func (wb *WriteBack) _waitUpload(wbItem *writeBackItem) {
 	wb.mu.Lock()
 }
 
-// WaitUpload waits for the upload of the item, if one is in progress,
-// to finish.
-func (wb *WriteBack) WaitUpload(id Handle) {
-	wb.mu.Lock()
-	defer wb.mu.Unlock()
-	if wbItem, ok := wb.lookup[id]; ok && wbItem.uploading {
-		wb._waitUpload(wbItem)
-	}
-}
-
 // cancel the upload - the item should be on the heap after this returns
 //
 // call with lock held
