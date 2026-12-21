@@ -32,6 +32,17 @@ runs.
 
 Both are proposed upstream in rclone/rclone#10636.
 
+- **vfs-open-at-first-read**: a read handle opens the object where its
+  first read starts. Before, it opened at 0 and reopened at the offset, so
+  every ranged GET in `serve s3` that didn't start at byte 0 cost two
+  Google Drive round trips (about 1 s each) before the first byte. Video
+  playback in Photos makes several such requests when it reads the moov
+  atom at the end of a file. Upstream's `FIXME pending open could be more
+  efficient in the presence of seek` in `readAt`. Tests:
+  `TestReadFileHandleFirstReadAtOffset`,
+  `TestReadFileHandleFirstSeekThenRead`,
+  `TestReadFileHandleFirstReadAtStart` (vfs). Not proposed upstream yet.
+
 ## Updating to a new release
 
 Merge or rebase `patched` onto the new release tag, check that each patch

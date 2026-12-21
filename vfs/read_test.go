@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fstest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -176,6 +177,83 @@ func TestReadFileHandleReadAt(t *testing.T) {
 	fh.noSeek = true
 	_, err = fh.ReadAt(buf, 100)
 	assert.Equal(t, ECLOSED, err)
+}
+
+// openRecordingObject records where each Open of the object starts
+type openRecordingObject struct {
+	fs.Object
+	starts []int64
+}
+
+func (o *openRecordingObject) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadCloser, error) {
+	var start int64
+	for _, option := range options {
+		switch x := option.(type) {
+		case *fs.RangeOption:
+			start = x.Start
+		case *fs.SeekOption:
+			start = x.Offset
+		}
+	}
+	o.starts = append(o.starts, start)
+	return o.Object.Open(ctx, options...)
+}
+
+func TestReadFileHandleFirstReadAtOffset(t *testing.T) {
+	_, _, fh := readHandleCreate(t)
+	o := &openRecordingObject{Object: fh.file.getObject()}
+	fh.file.setObjectNoUpdate(o)
+
+	// the first read at an offset opens the object there, once
+	buf := make([]byte, 3)
+	n, err := fh.ReadAt(buf, 10)
+	require.NoError(t, err)
+	assert.Equal(t, "abc", string(buf[:n]))
+	assert.Equal(t, []int64{10}, o.starts)
+
+	// reading on continues the same stream
+	n, err = fh.ReadAt(buf, 13)
+	require.NoError(t, err)
+	assert.Equal(t, "def", string(buf[:n]))
+	assert.Equal(t, []int64{10}, o.starts)
+
+	// reading before it reopens at the new offset
+	n, err = fh.ReadAt(buf, 0)
+	require.NoError(t, err)
+	assert.Equal(t, "012", string(buf[:n]))
+	assert.Equal(t, []int64{10, 0}, o.starts)
+
+	require.NoError(t, fh.Close())
+}
+
+func TestReadFileHandleFirstReadAtStart(t *testing.T) {
+	_, _, fh := readHandleCreate(t)
+	o := &openRecordingObject{Object: fh.file.getObject()}
+	fh.file.setObjectNoUpdate(o)
+
+	// a read from the start opens at 0 and keeps the hash check
+	buf := make([]byte, 16)
+	n, err := fh.ReadAt(buf, 0)
+	require.NoError(t, err)
+	assert.Equal(t, "0123456789abcdef", string(buf[:n]))
+	assert.Equal(t, []int64{0}, o.starts)
+	assert.NotNil(t, fh.hash)
+
+	require.NoError(t, fh.Close())
+}
+
+func TestReadFileHandleFirstSeekThenRead(t *testing.T) {
+	_, _, fh := readHandleCreate(t)
+	o := &openRecordingObject{Object: fh.file.getObject()}
+	fh.file.setObjectNoUpdate(o)
+
+	// Seek and Read, as serve s3 does for a ranged GET, open once
+	_, err := fh.Seek(12, io.SeekStart)
+	require.NoError(t, err)
+	assert.Equal(t, "cdef", readString(t, fh, 16))
+	assert.Equal(t, []int64{12}, o.starts)
+
+	require.NoError(t, fh.Close())
 }
 
 func TestReadFileHandleFlush(t *testing.T) {
