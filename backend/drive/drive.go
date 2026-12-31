@@ -954,6 +954,11 @@ func (f *Fs) shouldRetry(ctx context.Context, err error) (bool, error) {
 			// All 5xx errors should be retried
 			return true, err
 		}
+		if gerr.Code == http.StatusTooManyRequests {
+			// Google's front end refuses single requests with an HTML
+			// page, so there is no reason to look at below
+			return true, err
+		}
 		if len(gerr.Errors) > 0 {
 			reason := gerr.Errors[0].Reason
 			if reason == "rateLimitExceeded" || reason == "userRateLimitExceeded" {

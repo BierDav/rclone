@@ -15,19 +15,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestResumableUploadRetry checks that a chunk which fails with a 5xx is
-// retried successfully. The chunk buffer is pool-backed and implements
+// TestResumableUploadRetry checks that a chunk which fails with a 5xx or a
+// 429 is retried successfully. The chunk buffer is pool-backed and implements
 // io.Closer, so if it reaches the http transport unwrapped the transport
 // closes it after the failed attempt, returning its pages to the pool, and
 // the retry then reads a freed buffer.
 func TestResumableUploadRetry(t *testing.T) {
+	for _, status := range []int{http.StatusInternalServerError, http.StatusTooManyRequests} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			testResumableUploadRetry(t, status)
+		})
+	}
+}
+
+func testResumableUploadRetry(t *testing.T, status int) {
 	content := bytes.Repeat([]byte("resumable"), 512)
 	var attempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		require.NoError(t, err)
 		if attempts.Add(1) == 1 {
-			w.WriteHeader(http.StatusInternalServerError)
+			w.WriteHeader(status)
 			return
 		}
 		assert.Equal(t, content, body, "retried chunk should re-send the full chunk")

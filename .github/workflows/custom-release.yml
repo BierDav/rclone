@@ -33,7 +33,9 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Test the fork's patches
-        run: go test ./vfs/... ./cmd/serve/s3/... -count=1
+        run: |
+          go test ./vfs/... ./cmd/serve/s3/... -count=1
+          go test ./backend/drive/ -run TestResumableUploadRetry -count=1
 
   build:
     needs: test

@@ -43,6 +43,15 @@ Both are proposed upstream in rclone/rclone#10636.
   `TestReadFileHandleFirstSeekThenRead`,
   `TestReadFileHandleFirstReadAtStart` (vfs). Not proposed upstream yet.
 
+- **drive-retry-429**: a request that Google Drive refuses with a 429 is
+  retried like a 5xx. Google's front end answers single parts of a large
+  upload with a 429 and an HTML page ("automated queries") that has no error
+  reason, so rclone gave up on the whole file. After about 2.5 GB of one
+  upload only every second or third part gets through: a 7 GB video failed on
+  every try for two days, and needed up to 8 retries in a row for one part
+  (`--low-level-retries` must allow that). Test: `TestResumableUploadRetry`
+  (backend/drive). Not proposed upstream yet.
+
 ## Updating to a new release
 
 Merge or rebase `patched` onto the new release tag, check that each patch
