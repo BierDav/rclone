@@ -375,7 +375,7 @@ func (vfs *VFS) SetCacheMode(cacheMode vfscommon.CacheMode) {
 	vfs.cache = nil
 	if cacheMode > vfscommon.CacheModeOff {
 		ctx, cancel := context.WithCancel(vfs.ctx)
-		cache, err := vfscache.New(ctx, vfs.f, &vfs.Opt, vfs.AddVirtual)
+		cache, err := vfscache.New(ctx, vfs.f, &vfs.Opt, vfs.AddVirtual, vfs.setReloadedObject)
 		if err != nil {
 			fs.Errorf(nil, "Failed to create vfs cache - disabling: %v", err)
 			vfs.Opt.CacheMode = vfscommon.CacheModeOff
@@ -950,6 +950,31 @@ func (vfs *VFS) AddVirtual(remote string, size int64, isDir bool) (err error) {
 	}
 	dir.AddVirtual(leaf, size, isDir)
 	return nil
+}
+
+// setReloadedObject gives the file added by AddVirtual its object once
+// the vfs cache has uploaded it.
+//
+// Without it the file would look as if it had been deleted on the
+// remote, and opening it would empty its cache file.
+func (vfs *VFS) setReloadedObject(o fs.Object) {
+	if vfs.cache == nil {
+		// Uploaded while loading the cache, before any directory
+		// was read, so the listing will have it
+		return
+	}
+	remote := o.Remote()
+	if vfs.Opt.Links {
+		remote = strings.TrimSuffix(remote, fs.LinkSuffix)
+	}
+	node, err := vfs.Stat(remote)
+	if err != nil {
+		fs.Debugf(o, "Uploaded but not in the directory cache: %v", err)
+		return
+	}
+	if file, ok := node.(*File); ok {
+		file.setObject(o)
+	}
 }
 
 // Readlink returns the destination of the named symbolic link.

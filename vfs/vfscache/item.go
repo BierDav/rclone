@@ -872,7 +872,7 @@ func (item *Item) reload(ctx context.Context) error {
 		return err
 	}
 	// close the file to execute the writeback if needed
-	err = item.Close(nil)
+	err = item.Close(item.c.reloadedFn)
 	if err != nil {
 		return err
 	}

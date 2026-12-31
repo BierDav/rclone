@@ -52,6 +52,15 @@ Both are proposed upstream in rclone/rclone#10636.
   (`--low-level-retries` must allow that). Test: `TestResumableUploadRetry`
   (backend/drive). Not proposed upstream yet.
 
+- **vfs-object-of-reloaded-upload**: when an upload that was still waiting
+  in the VFS cache at a restart has finished, the file in the directory cache
+  gets its object. Before, it looked deleted on the remote if its directory
+  had been read during the upload: the first open emptied its cache file, and
+  every read returned no data (`serve s3`: "unexpected EOF") until the entry
+  expired. The remote was never affected. It matters since `drive-crypt` keeps
+  its cache in a volume. Test: `TestRWCacheReadAfterReloadedUpload` (vfs). Not
+  proposed upstream yet.
+
 ## Updating to a new release
 
 Merge or rebase `patched` onto the new release tag, check that each patch

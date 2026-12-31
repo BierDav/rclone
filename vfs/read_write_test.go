@@ -956,3 +956,37 @@ func TestRWCacheRenameOverUploadingFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "new contents", string(b))
 }
+
+// Test that a file can be read once an upload that was pending when the
+// VFS was shut down has finished in the next VFS.
+func TestRWCacheReadAfterReloadedUpload(t *testing.T) {
+	opt := vfscommon.Opt
+	opt.CacheMode = vfscommon.CacheModeWrites
+	opt.WriteBack = fs.Duration(time.Hour)
+	r := fstest.NewRun(t)
+	const contents = "uploaded by the next VFS"
+
+	vfs := New(context.Background(), r.Fremote, &opt)
+	require.NoError(t, vfs.WriteFile("file1", []byte(contents), 0600))
+	vfs.Shutdown()
+	_, err := r.Fremote.NewObject(context.Background(), "file1")
+	require.ErrorIs(t, err, fs.ErrorObjectNotFound)
+
+	opt.WriteBack = fs.Duration(time.Second)
+	vfs = New(context.Background(), r.Fremote, &opt)
+	defer cleanupVFS(t, vfs)
+	// Read the directory while the upload is still pending
+	_, err = vfs.Stat("file1")
+	require.NoError(t, err)
+	_, err = r.Fremote.NewObject(context.Background(), "file1")
+	require.ErrorIs(t, err, fs.ErrorObjectNotFound)
+	vfs.WaitForWriters(waitForWritersDelay)
+	_, err = r.Fremote.NewObject(context.Background(), "file1")
+	require.NoError(t, err)
+
+	for range 2 {
+		got, err := vfs.ReadFile("file1")
+		require.NoError(t, err)
+		assert.Equal(t, contents, string(got))
+	}
+}
